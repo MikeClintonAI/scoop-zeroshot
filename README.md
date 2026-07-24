@@ -5,7 +5,7 @@
 ## Installation
 
 ```powershell
-scoop bucket add zeroshot https://github.com/MikeClinton678/scoop-zeroshot
+scoop bucket add zeroshot https://github.com/MikeClintonAI/scoop-zeroshot
 scoop install zeroshot
 ```
 
