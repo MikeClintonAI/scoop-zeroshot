@@ -2,7 +2,7 @@
 .SYNOPSIS
     Zero Shot inline Windows Terminal / PowerShell rewriter (Alt+Z).
 .DESCRIPTION
-    Binds Alt+Z in PSReadLine to rewrite the current command line buffer — or
+    Binds Alt+Z in PSReadLine to rewrite a single quoted command argument — or
     just the quoted message inside commands like `git commit -m "..."` or
     `gh pr create --body "..."` — using Zero Shot (`zs.mjs`).
 
@@ -196,7 +196,7 @@ function Invoke-ZeroShotRewriteLine {
         if ($out -match '[%!]') {
             return $null
         }
-        $out = $out.Replace('"', "'").TrimEnd('\').Trim()
+        $out = ($out.Replace('"', "'") -replace '[\s\\]+$', '').Trim()
         if ([string]::IsNullOrWhiteSpace($out)) {
             return $null
         }

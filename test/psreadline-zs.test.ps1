@@ -94,6 +94,12 @@ foreach ($winMode in @('Windows', 'Standard', 'Legacy')) {
     $bangExp = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'ship !SECRET! now' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
     Assert-Null $bangExp "Windows ($winMode) refuses ! delayed expansion"
 
+    $bsSpace = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'a b\ \' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
+    if ($null -eq $bsSpace -or $bsSpace.Replacement.EndsWith("\'")) {
+        throw "FAIL: Windows ($winMode) left trailing backslash after space-backslash strip: $($bsSpace.NewLine)"
+    }
+    Assert-Eq $bsSpace.Replacement "'a b'" "Windows ($winMode) strips trailing backslash-space runs"
+
     $batBadBut = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'a" & echo INJECTED_DQ & "b' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
     if ($null -eq $batBadBut -or $batBadBut.NewLine.Contains('"')) {
         throw "FAIL: Windows ($winMode) left raw double quote (BatBadBut): $($batBadBut.NewLine)"
