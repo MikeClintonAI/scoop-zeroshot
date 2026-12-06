@@ -48,7 +48,7 @@ scoop install zeroshot/zeroshot-desktop
 
 ## Windows Terminal Inline Rewriter (`Alt+Z`)
 
-Dot-source `scripts/psreadline-zs.ps1` in your PowerShell `$PROFILE` to rewrite quoted strings (like `git commit -m "rough draft"`) — quoted arguments only inline with **`Alt+Z`**:
+Dot-source `scripts/psreadline-zs.ps1` in your PowerShell `$PROFILE` to rewrite quoted strings (like `git commit -m "rough draft"`) inline with **`Alt+Z`** (quoted arguments only):
 
 ```powershell
 # Add to $PROFILE (run `notepad $PROFILE`)
