@@ -1,4 +1,28 @@
-# scoop-zeroshot
+<!-- zeroshot-brand-header:start -->
+<div align="center">
+  <a href="https://zeroshot.now">
+    <img src="https://zeroshot.now/logo-512.png" alt="Zero Shot" width="88" height="88" />
+  </a>
+  <h1>scoop-zeroshot</h1>
+  <p>
+    <a href="https://zeroshot.now"><img src="https://api.zeroshot.now/badge/lenses.svg" alt="Zero Shot 996 Lenses" /></a>
+    <a href="https://zeroshot.now/demo"><img src="https://img.shields.io/badge/Try_Live_Demo-zeroshot.now-00e5ff?style=flat&labelColor=0b0f17" alt="Try Live Demo" /></a>
+    <a href="https://api.zeroshot.now/mcp"><img src="https://img.shields.io/badge/MCP-Streamable_HTTP-ff2bd6?style=flat&labelColor=0b0f17" alt="Zero Shot MCP" /></a>
+  </p>
+  <p>
+    <a href="https://zeroshot.now"><strong>zeroshot.now</strong></a> ·
+    <a href="https://zeroshot.now/demo">Live Demo</a> ·
+    <a href="https://zeroshot.now/lenses">996 Lenses</a> ·
+    <a href="https://zeroshot.now/setup">Setup</a> ·
+    <a href="https://zeroshot.now/agents">MCP &amp; Agents</a>
+  </p>
+  <p>
+    <a href="https://zeroshot.now">
+      <img src="https://zeroshot.now/og-zeroshot.png" alt="Zero Shot — Transform text anywhere with one hotkey (Alt+Shift+Z)" width="760" />
+    </a>
+  </p>
+</div>
+<!-- zeroshot-brand-header:end -->
 
 Official **Windows Scoop Bucket** for **[Zero Shot](https://zeroshot.now)** — instant system-wide and terminal AI text rewriting across 996 specialized lenses.
 
