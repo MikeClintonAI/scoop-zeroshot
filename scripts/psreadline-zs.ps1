@@ -90,32 +90,52 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
 
             $activeLens = if ($env:ZS_LENS) { $env:ZS_LENS } else { $script:ZeroShotDefaultLens }
 
-            # If the command contains a quoted string (e.g. git commit -m "fix bug"), rewrite only the inner text.
-            # Double-quoted segments are converted to PowerShell single-quoted literals ('...' with '' doubling)
-            # so AI output with $(...), ` backticks, or $500 dollar amounts never executes or expands.
-            $dqMatch = [regex]::Match($line, '^(?<pre>.*?)"(?<inner>[^"]+)"(?<post>.*)$')
-            $sqMatch = [regex]::Match($line, "^(?<pre>.*?')(?<inner>[^']+)(?<post>'.*)$")
-
+            # Locate quoted string arguments via the real PowerShell tokenizer (never regex),
+            # so nested quotes (e.g. echo 'say "hi" ok') are parsed accurately.
+            # Escape rewritten output using CodeGeneration::EscapeSingleQuotedStringContent(),
+            # which escapes BOTH straight apostrophes (') and Unicode curly single quotes
+            # (U+2018/2019/201A/201B) that PowerShell also treats as single-quote delimiters.
             try {
-                if ($dqMatch.Success) {
-                    $rewritten = Invoke-ZeroShotText -Text $dqMatch.Groups['inner'].Value -ActiveLens $activeLens
-                    if ($rewritten) {
-                        $safe = "'" + $rewritten.Replace("'", "''") + "'"
-                        $newLine = $dqMatch.Groups['pre'].Value + $safe + $dqMatch.Groups['post'].Value
-                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, $newLine)
+                $tokens = $null
+                $parseErrors = $null
+                $null = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$tokens, [ref]$parseErrors)
+
+                $targetToken = $null
+                if ($tokens) {
+                    $stringTokens = @($tokens | Where-Object {
+                        $_ -is [System.Management.Automation.Language.StringToken] -and
+                        $_.Extent.Text.Length -ge 2
+                    })
+                    if ($stringTokens.Count -gt 0) {
+                        $targetToken = $stringTokens[-1]
                     }
                 }
-                elseif ($sqMatch.Success) {
-                    $rewritten = Invoke-ZeroShotText -Text $sqMatch.Groups['inner'].Value -ActiveLens $activeLens
+
+                if ($null -ne $targetToken) {
+                    $innerText = $targetToken.Value
+                    if ([string]::IsNullOrWhiteSpace($innerText)) {
+                        return
+                    }
+                    $rewritten = Invoke-ZeroShotText -Text $innerText -ActiveLens $activeLens
                     if ($rewritten) {
-                        $safe = $rewritten.Replace("'", "''")
-                        $newLine = $sqMatch.Groups['pre'].Value + $safe + $sqMatch.Groups['post'].Value
-                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, $newLine)
+                        if ($innerText -notmatch "`n") {
+                            $rewritten = ($rewritten -replace "`r?`n", ' ')
+                        }
+                        $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($rewritten)
+                        $safeLiteral = "'" + $escapedContent + "'"
+                        $startOffset = $targetToken.Extent.StartOffset
+                        $length = $targetToken.Extent.EndOffset - $startOffset
+                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($startOffset, $length, $safeLiteral)
                     }
                 }
                 else {
+                    # Unquoted buffer fallback: never inject raw PowerShell command/subexpression syntax.
                     $rewritten = Invoke-ZeroShotText -Text $line -ActiveLens $activeLens
                     if ($rewritten) {
+                        if ($rewritten -match '\$\(|\@\(|`|;|\||&|\r|\n') {
+                            $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($rewritten -replace "`r?`n", ' '))
+                            $rewritten = "'" + $escapedContent + "'"
+                        }
                         [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, $rewritten)
                     }
                 }
