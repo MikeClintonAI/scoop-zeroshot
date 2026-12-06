@@ -76,7 +76,7 @@ function Invoke-ZeroShotText {
 #   2. Target ONLY the last StringLiteral or StringExpandable token (excludes Generic barewords like --amend & here-strings).
 #   3. Refuse tokens with NestedTokens ($var / $(...)).
 #   4. Require the token's extent to equal CommandElements[i] (i >= 1) of a CommandAst (strict argument position only).
-#   5. Refuse when immediately adjacent to any of the 5 PowerShell single-quote characters (' ‘ ’ ‚ ‛).
+#   5. Refuse when immediately adjacent to any single/double quote character (ASCII or Unicode curly).
 #   6. Sanitize control chars, block option smuggling, harden Legacy native-command argument passing,
 #      and escape via CodeGeneration::EscapeSingleQuotedStringContent(). No unquoted fallback.
 function Invoke-ZeroShotRewriteLine {
@@ -84,7 +84,8 @@ function Invoke-ZeroShotRewriteLine {
         [Parameter(Mandatory)][string]$Line,
         [string]$ActiveLens = 'polish',
         [scriptblock]$TransformFn = $null,
-        [string]$NativeArgPassingMode = $null
+        [string]$NativeArgPassingMode = $null,
+        [Nullable[bool]]$IsWindowsPlatform = $null
     )
 
     if ([string]::IsNullOrWhiteSpace($Line)) {
@@ -140,7 +141,7 @@ function Invoke-ZeroShotRewriteLine {
         return $null
     }
 
-    # Rule 5: immediately preceding/following char must NOT be any of the 5 PowerShell single-quote variants
+    # Rule 5: immediately preceding/following char must NOT be any ASCII or Unicode quote character
     $sqChars = @([char]0x0027, [char]0x0022, [char]0x2018, [char]0x2019, [char]0x201A, [char]0x201B, [char]0x201C, [char]0x201D)
     if ($startOffset -gt 0 -and ($sqChars -contains $Line[$startOffset - 1])) {
         return $null
@@ -174,18 +175,32 @@ function Invoke-ZeroShotRewriteLine {
         return $null
     }
 
-    # Rule 6: Legacy native command argument passing hardening (< PS 7.3 or Legacy/Windows mode)
+    # Rule 6: Windows cmd.exe / BatBadBut & Legacy native-command argument passing hardening.
+    # On Windows (in EVERY mode — Standard, Windows, and Legacy — because .cmd/.bat shims like
+    # npm/npx/pnpm/yarn/lerna invoke cmd.exe which expands %VAR% / !VAR! before quotes and splits on ")
+    # OR whenever $PSNativeCommandArgumentPassing -ne 'Standard':
+    #   - Refuse any % or ! (blocks %CMDCMDLINE:~-1% quote breakout, %VAR% leaks, and !VAR! delayed expansion)
+    #   - Replace " with ' and strip trailing \ (blocks BatBadBut quote breakout)
+    #   - Refuse unspaced arguments containing cmd.exe metacharacters (& | < > ^)
     $mode = if ($null -ne $NativeArgPassingMode) {
         $NativeArgPassingMode
     } else {
         [string](Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue)
     }
-    if ($mode -ne 'Standard') {
+    $onWindows = if ($null -ne $IsWindowsPlatform) {
+        [bool]$IsWindowsPlatform
+    } else {
+        [bool]($IsWindows -or $PSVersionTable.PSEdition -eq 'Desktop')
+    }
+    if ($onWindows -or $mode -ne 'Standard') {
+        if ($out -match '[%!]') {
+            return $null
+        }
         $out = $out.Replace('"', "'").TrimEnd('\').Trim()
         if ([string]::IsNullOrWhiteSpace($out)) {
             return $null
         }
-        if ($out -notmatch '\s' -and $out -match '[&|<>^%]') {
+        if ($out -notmatch '\s' -and $out -match '[&|<>^]') {
             return $null
         }
     }

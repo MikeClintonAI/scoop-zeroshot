@@ -48,7 +48,7 @@ scoop install zeroshot/zeroshot-desktop
 
 ## Windows Terminal Inline Rewriter (`Alt+Z`)
 
-Dot-source `scripts/psreadline-zs.ps1` in your PowerShell `$PROFILE` to rewrite quoted strings (like `git commit -m "rough draft"`) or entire prompts inline with **`Alt+Z`**:
+Dot-source `scripts/psreadline-zs.ps1` in your PowerShell `$PROFILE` to rewrite quoted strings (like `git commit -m "rough draft"`) (quoted arguments only) inline with **`Alt+Z`**:
 
 ```powershell
 # Add to $PROFILE (run `notepad $PROFILE`)
@@ -80,3 +80,13 @@ scoop update zs zeroshot-desktop
 ## License
 
 MIT — see [LICENSE](./LICENSE).
+
+## Security Guarantees (PowerShell PSReadLine Keybinding)
+
+The `Ctrl+Alt+Z` PSReadLine keybinding parses your command line using PowerShell's real AST (`[Parser]::ParseInput`) and rewrites **only** a single quoted argument (`StringLiteral` or `StringExpandable` with no `NestedTokens`, in `CommandElements[i]` with `i >= 1`, not adjacent to another quote):
+
+1. **Single inert literal:** Rewritten output is escaped with `[CodeGeneration]::EscapeSingleQuotedStringContent()` (handling both ASCII `'` and Unicode curly quotes `‘ ’ ‚ ‛`).
+2. **Windows `.cmd`/`.bat` hardening (all modes):** On Windows (and in non-`Standard` modes), outputs containing `%` or `!` are refused (preventing `%CMDCMDLINE:~-1%` breakout and `%VAR%` expansion), `"` is replaced with `'`, trailing `\` is stripped, and unspaced cmd.exe metacharacters (`& | < > ^`) are refused.
+3. **Argument position only:** Unquoted whole-buffer rewriting and option smuggling (rewriting non-flag prose into `-...`) are refused.
+
+*Non-goals:* Commands whose purpose is to execute a string argument (`iex` / `Invoke-Expression`, `cmd /c`, `pwsh -c`, `Start-Process`).

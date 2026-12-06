@@ -18,10 +18,10 @@ function Assert-Null($actual, $label) {
 $echoTransform = { param($t, $l) "POLISHED: $t" }
 
 # 1. Valid commands (including Rule 2: --amend Generic token MUST NOT be targeted!)
-$r1 = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix auth" --amend' -TransformFn $echoTransform -NativeArgPassingMode 'Standard'
+$r1 = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix auth" --amend' -TransformFn $echoTransform -NativeArgPassingMode 'Standard' -IsWindowsPlatform $false
 Assert-Eq $r1.NewLine "git commit -m 'POLISHED: fix auth' --amend" 'targets quoted string, not --amend'
 
-$r2 = Invoke-ZeroShotRewriteLine -Line "gh pr comment 5 --body 'pls fix'" -TransformFn $echoTransform -NativeArgPassingMode 'Standard'
+$r2 = Invoke-ZeroShotRewriteLine -Line "gh pr comment 5 --body 'pls fix'" -TransformFn $echoTransform -NativeArgPassingMode 'Standard' -IsWindowsPlatform $false
 Assert-Eq $r2.NewLine "gh pr comment 5 --body 'POLISHED: pls fix'" 'single-quoted arg'
 
 # 2. Refusals (Rules 1, 2, 3, 4, 5, no unquoted fallback, option smuggling)
@@ -41,12 +41,12 @@ $refuseCases = @(
     'echo "unclosed'
 )
 foreach ($bad in $refuseCases) {
-    $res = Invoke-ZeroShotRewriteLine -Line $bad -TransformFn $echoTransform -NativeArgPassingMode 'Standard'
+    $res = Invoke-ZeroShotRewriteLine -Line $bad -TransformFn $echoTransform -NativeArgPassingMode 'Standard' -IsWindowsPlatform $false
     Assert-Null $res "refuse: $bad"
 }
 
 # Option smuggling
-$smuggle = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix auth"' -TransformFn { param($t,$l) '--amend' } -NativeArgPassingMode 'Standard'
+$smuggle = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix auth"' -TransformFn { param($t,$l) '--amend' } -NativeArgPassingMode 'Standard' -IsWindowsPlatform $false
 Assert-Null $smuggle 'refuse option smuggling'
 
 # 3. Hostile outputs (curly apostrophes, straight apostrophes, $(...), (...), ;) -> 0 executable AST nodes & exact value
@@ -58,7 +58,7 @@ $hostileOutputs = @(
     "$([char]0x2018)quoted$([char]0x2019) and 'straight' and `$(id)"
 )
 foreach ($payload in $hostileOutputs) {
-    $res = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix"' -TransformFn { param($t,$l) $payload } -NativeArgPassingMode 'Standard'
+    $res = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix"' -TransformFn { param($t,$l) $payload } -NativeArgPassingMode 'Standard' -IsWindowsPlatform $false
     if ($null -eq $res) { throw "FAIL: unexpectedly refused hostile payload" }
     $errs = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($res.NewLine, [ref]$null, [ref]$errs)
@@ -81,6 +81,24 @@ if ($null -eq $legQuotes -or $legQuotes.NewLine.Contains('"') -or $legQuotes.Rep
 }
 $legCmd = Invoke-ZeroShotRewriteLine -Line 'git commit -m "fix"' -TransformFn { param($t,$l) 'a&calc' } -NativeArgPassingMode 'Legacy'
 Assert-Null $legCmd 'Legacy mode refuses unspaced cmd.exe metachar a&calc'
+
+
+# 5. HIGH-1 & MED-A: Windows cmd.exe %CMDCMDLINE:~-1%, %VAR%, !VAR!, and BatBadBut " hardening in EVERY mode (Windows & Standard)
+foreach ($winMode in @('Windows', 'Standard', 'Legacy')) {
+    $pctBreakout = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'x %CMDCMDLINE:~-1% & echo INJECTED_PCT1 & rem' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
+    Assert-Null $pctBreakout "Windows ($winMode) refuses %CMDCMDLINE:~-1% breakout"
+
+    $varLeak = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'deploy for %USERNAME%' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
+    Assert-Null $varLeak "Windows ($winMode) refuses %VAR% expansion"
+
+    $bangExp = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'ship !SECRET! now' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
+    Assert-Null $bangExp "Windows ($winMode) refuses ! delayed expansion"
+
+    $batBadBut = Invoke-ZeroShotRewriteLine -Line 'npm version patch -m "fix"' -TransformFn { param($t,$l) 'a" & echo INJECTED_DQ & "b' } -NativeArgPassingMode $winMode -IsWindowsPlatform $true
+    if ($null -eq $batBadBut -or $batBadBut.NewLine.Contains('"')) {
+        throw "FAIL: Windows ($winMode) left raw double quote (BatBadBut): $($batBadBut.NewLine)"
+    }
+}
 
 if (Test-Path $marker) { throw "FAIL: marker created!" }
 Write-Output 'PASS: all scoop-zeroshot PowerShell AST & security tests passed!'
