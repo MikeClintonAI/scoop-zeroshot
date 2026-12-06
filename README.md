@@ -1,16 +1,58 @@
-# Scoop Bucket for Zero Shot
+# scoop-zeroshot
 
-[Zero Shot](https://zeroshot.now) — AI-powered content creation tool.
+Official **Windows Scoop Bucket** for **[Zero Shot](https://zeroshot.now)** — instant system-wide and terminal AI text rewriting across 996 specialized lenses.
 
-## Installation
+## Install
 
 ```powershell
 scoop bucket add zeroshot https://github.com/MikeClintonAI/scoop-zeroshot
-scoop install zeroshot
 ```
+
+### Zero Shot CLI (`zs`)
+
+```powershell
+scoop install zeroshot/zs
+zs --version
+zs login        # 50 free transforms + synced Voice DNA
+```
+
+### Zero Shot Desktop App (Windows x64)
+
+```powershell
+scoop install zeroshot/zeroshot-desktop
+```
+
+## Windows Terminal Inline Rewriter (`Alt+Z`)
+
+Dot-source `scripts/psreadline-zs.ps1` in your PowerShell `$PROFILE` to rewrite quoted strings (like `git commit -m "rough draft"`) or entire prompts inline with **`Alt+Z`**:
+
+```powershell
+# Add to $PROFILE (run `notepad $PROFILE`)
+. "$HOME\scoop\buckets\zeroshot\scripts\psreadline-zs.ps1"
+```
+
+Customize via environment variables:
+
+```powershell
+$env:ZS_LENS  = "diplomat"     # Any of the 996 lenses (default: polish)
+$env:ZS_LOCAL = "1"            # Run 100% offline via Ollama ($0)
+$env:ZS_MODEL = "llama3.2"     # Optional Ollama model
+```
+
+## Verified Manifest Checksums
+
+| Package | Version | Artifact | SHA-256 |
+|---|---|---|---|
+| `bucket/zs.json` | `2.5.0` | `https://zeroshot.now/download/zs.mjs` | `578a99b01e169511113ee72a9749693d38f8f29c755fbc08a33752da13a87a11` |
+| `bucket/zeroshot-desktop.json` | `2.3.21` | `Zero Shot Setup 2.3.21.exe` | `c2c5ba21527e9367aa957874718ba72a530e6e3137c1ac2ab4e0a56a61fe3f72` |
 
 ## Update
 
 ```powershell
-scoop update zeroshot
+scoop update
+scoop update zs zeroshot-desktop
 ```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
