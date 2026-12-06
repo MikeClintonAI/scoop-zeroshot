@@ -14,7 +14,7 @@
     <a href="https://zeroshot.now/demo">Live Demo</a> ·
     <a href="https://zeroshot.now/lenses">996 Lenses</a> ·
     <a href="https://zeroshot.now/setup">Setup</a> ·
-    <a href="https://zeroshot.now/agents">MCP &amp; Agents</a>
+    <a href="https://zeroshot.now/tools">Free Tools</a>
   </p>
   <p>
     <a href="https://zeroshot.now">
