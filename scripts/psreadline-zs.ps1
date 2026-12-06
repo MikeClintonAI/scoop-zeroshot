@@ -71,13 +71,142 @@ function Invoke-ZeroShotText {
     return (($output -join "`n").Trim())
 }
 
+# Pure testable line rewriter implementing strict PowerShell AST guarantees:
+#   1. Refuse control characters or any parse errors.
+#   2. Target ONLY the last StringLiteral or StringExpandable token (excludes Generic barewords like --amend & here-strings).
+#   3. Refuse tokens with NestedTokens ($var / $(...)).
+#   4. Require the token's extent to equal CommandElements[i] (i >= 1) of a CommandAst (strict argument position only).
+#   5. Refuse when immediately adjacent to any of the 5 PowerShell single-quote characters (' ‘ ’ ‚ ‛).
+#   6. Sanitize control chars, block option smuggling, harden Legacy native-command argument passing,
+#      and escape via CodeGeneration::EscapeSingleQuotedStringContent(). No unquoted fallback.
+function Invoke-ZeroShotRewriteLine {
+    param(
+        [Parameter(Mandatory)][string]$Line,
+        [string]$ActiveLens = 'polish',
+        [scriptblock]$TransformFn = $null,
+        [string]$NativeArgPassingMode = $null
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Line)) {
+        return $null
+    }
+    # Rule 1: refuse any ASCII/Unicode control characters (including newlines/tabs)
+    if ($Line -match '[\p{Cc}]') {
+        return $null
+    }
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Line, [ref]$tokens, [ref]$parseErrors)
+    if (($parseErrors -and $parseErrors.Count -gt 0) -or -not $tokens -or -not $ast) {
+        return $null
+    }
+
+    # Rule 2: strictly StringLiteral or StringExpandable tokens only (excludes Generic barewords & here-strings)
+    $stringTokens = @($tokens | Where-Object {
+        ($_.Kind -eq [System.Management.Automation.Language.TokenKind]::StringLiteral -or
+         $_.Kind -eq [System.Management.Automation.Language.TokenKind]::StringExpandable) -and
+        $_.Extent.Text.Length -ge 2
+    })
+    if ($stringTokens.Count -eq 0) {
+        return $null
+    }
+    $targetToken = $stringTokens[-1]
+
+    # Rule 3: refuse expandable strings with NestedTokens ($var, $(...), etc.)
+    if ($targetToken.PSObject.Properties['NestedTokens'] -and
+        $null -ne $targetToken.NestedTokens -and
+        $targetToken.NestedTokens.Count -gt 0) {
+        return $null
+    }
+
+    $startOffset = $targetToken.Extent.StartOffset
+    $endOffset = $targetToken.Extent.EndOffset
+
+    # Rule 4: token extent must match CommandElements[i] with i >= 1 of some CommandAst
+    $isCommandArg = $false
+    $cmdAsts = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)
+    foreach ($cmd in $cmdAsts) {
+        for ($i = 1; $i -lt $cmd.CommandElements.Count; $i++) {
+            $elem = $cmd.CommandElements[$i]
+            if ($elem.Extent.StartOffset -eq $startOffset -and $elem.Extent.EndOffset -eq $endOffset) {
+                $isCommandArg = $true
+                break
+            }
+        }
+        if ($isCommandArg) { break }
+    }
+    if (-not $isCommandArg) {
+        return $null
+    }
+
+    # Rule 5: immediately preceding/following char must NOT be any of the 5 PowerShell single-quote variants
+    $sqChars = @([char]0x0027, [char]0x0022, [char]0x2018, [char]0x2019, [char]0x201A, [char]0x201B, [char]0x201C, [char]0x201D)
+    if ($startOffset -gt 0 -and ($sqChars -contains $Line[$startOffset - 1])) {
+        return $null
+    }
+    if ($endOffset -lt $Line.Length -and ($sqChars -contains $Line[$endOffset])) {
+        return $null
+    }
+
+    $innerText = $targetToken.Value
+    if ([string]::IsNullOrWhiteSpace($innerText)) {
+        return $null
+    }
+
+    $rewritten = if ($null -ne $TransformFn) {
+        & $TransformFn $innerText $ActiveLens
+    } else {
+        Invoke-ZeroShotText -Text $innerText -ActiveLens $ActiveLens
+    }
+    if (-not $rewritten) {
+        return $null
+    }
+
+    # Sanitize control chars and trim
+    $out = ([regex]::Replace([string]$rewritten, '[\p{Cc}]', ' ')).Trim()
+    if ([string]::IsNullOrWhiteSpace($out)) {
+        return $null
+    }
+
+    # Option smuggling guard
+    if ($out.StartsWith('-') -and -not $innerText.StartsWith('-')) {
+        return $null
+    }
+
+    # Rule 6: Legacy native command argument passing hardening (< PS 7.3 or Legacy/Windows mode)
+    $mode = if ($null -ne $NativeArgPassingMode) {
+        $NativeArgPassingMode
+    } else {
+        [string](Get-Variable -Name PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue)
+    }
+    if ($mode -ne 'Standard') {
+        $out = $out.Replace('"', "'").TrimEnd('\').Trim()
+        if ([string]::IsNullOrWhiteSpace($out)) {
+            return $null
+        }
+        if ($out -notmatch '\s' -and $out -match '[&|<>^%]') {
+            return $null
+        }
+    }
+
+    $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($out)
+    $safeLiteral = "'" + $escapedContent + "'"
+    return [pscustomobject]@{
+        StartOffset = $startOffset
+        Length      = $endOffset - $startOffset
+        Replacement = $safeLiteral
+        NewLine     = $Line.Substring(0, $startOffset) + $safeLiteral + $Line.Substring($endOffset)
+    }
+}
+
 if (Get-Module -ListAvailable -Name PSReadLine) {
     Import-Module PSReadLine -ErrorAction SilentlyContinue
     $script:ZeroShotDefaultLens = $Lens
 
     Set-PSReadLineKeyHandler -Chord $Chord `
         -BriefDescription 'ZeroShotRewrite' `
-        -LongDescription 'Rewrite the current PowerShell buffer or quoted string inline with Zero Shot' `
+        -LongDescription 'Rewrite a quoted command argument inline with Zero Shot' `
         -ScriptBlock {
             param($key, $arg)
 
@@ -90,55 +219,13 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
 
             $activeLens = if ($env:ZS_LENS) { $env:ZS_LENS } else { $script:ZeroShotDefaultLens }
 
-            # Locate quoted string arguments via the real PowerShell tokenizer (never regex),
-            # so nested quotes (e.g. echo 'say "hi" ok') are parsed accurately.
-            # Escape rewritten output using CodeGeneration::EscapeSingleQuotedStringContent(),
-            # which escapes BOTH straight apostrophes (') and Unicode curly single quotes
-            # (U+2018/2019/201A/201B) that PowerShell also treats as single-quote delimiters.
             try {
-                $tokens = $null
-                $parseErrors = $null
-                $null = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$tokens, [ref]$parseErrors)
-
-                $targetToken = $null
-                if ($tokens) {
-                    $stringTokens = @($tokens | Where-Object {
-                        $_ -is [System.Management.Automation.Language.StringToken] -and
-                        $_.Extent.Text.Length -ge 2
-                    })
-                    if ($stringTokens.Count -gt 0) {
-                        $targetToken = $stringTokens[-1]
-                    }
-                }
-
-                if ($null -ne $targetToken) {
-                    $innerText = $targetToken.Value
-                    if ([string]::IsNullOrWhiteSpace($innerText)) {
-                        return
-                    }
-                    $rewritten = Invoke-ZeroShotText -Text $innerText -ActiveLens $activeLens
-                    if ($rewritten) {
-                        if ($innerText -notmatch "`n") {
-                            $rewritten = ($rewritten -replace "`r?`n", ' ')
-                        }
-                        $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($rewritten)
-                        $safeLiteral = "'" + $escapedContent + "'"
-                        $startOffset = $targetToken.Extent.StartOffset
-                        $length = $targetToken.Extent.EndOffset - $startOffset
-                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace($startOffset, $length, $safeLiteral)
-                    }
+                $res = Invoke-ZeroShotRewriteLine -Line $line -ActiveLens $activeLens
+                if ($null -ne $res) {
+                    [Microsoft.PowerShell.PSConsoleReadLine]::Replace($res.StartOffset, $res.Length, $res.Replacement)
                 }
                 else {
-                    # Unquoted buffer fallback: strict allowlist only; ANY special character
-                    # (including (...), $(...), @(...), backticks, quotes, newlines, etc.) is single-quoted.
-                    $rewritten = Invoke-ZeroShotText -Text $line -ActiveLens $activeLens
-                    if ($rewritten) {
-                        if ($rewritten -notmatch '^[A-Za-z0-9 .,!?:;_/@+-]+$') {
-                            $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($rewritten -replace "`r?`n", ' '))
-                            $rewritten = "'" + $escapedContent + "'"
-                        }
-                        [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, $rewritten)
-                    }
+                    [Microsoft.PowerShell.PSConsoleReadLine]::Ding()
                 }
             }
             catch {
