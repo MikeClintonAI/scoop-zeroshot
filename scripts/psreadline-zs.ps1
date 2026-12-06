@@ -91,14 +91,16 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
             $activeLens = if ($env:ZS_LENS) { $env:ZS_LENS } else { $script:ZeroShotDefaultLens }
 
             # If the command contains a quoted string (e.g. git commit -m "fix bug"), rewrite only the inner text.
-            $dqMatch = [regex]::Match($line, '^(?<pre>.*?")(?<inner>[^"]+)(?<post>".*)$')
+            # Double-quoted segments are converted to PowerShell single-quoted literals ('...' with '' doubling)
+            # so AI output with $(...), ` backticks, or $500 dollar amounts never executes or expands.
+            $dqMatch = [regex]::Match($line, '^(?<pre>.*?)"(?<inner>[^"]+)"(?<post>.*)$')
             $sqMatch = [regex]::Match($line, "^(?<pre>.*?')(?<inner>[^']+)(?<post>'.*)$")
 
             try {
                 if ($dqMatch.Success) {
                     $rewritten = Invoke-ZeroShotText -Text $dqMatch.Groups['inner'].Value -ActiveLens $activeLens
                     if ($rewritten) {
-                        $safe = $rewritten.Replace('"', '\"')
+                        $safe = "'" + $rewritten.Replace("'", "''") + "'"
                         $newLine = $dqMatch.Groups['pre'].Value + $safe + $dqMatch.Groups['post'].Value
                         [Microsoft.PowerShell.PSConsoleReadLine]::Replace(0, $line.Length, $newLine)
                     }
