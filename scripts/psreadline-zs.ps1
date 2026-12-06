@@ -129,10 +129,11 @@ if (Get-Module -ListAvailable -Name PSReadLine) {
                     }
                 }
                 else {
-                    # Unquoted buffer fallback: never inject raw PowerShell command/subexpression syntax.
+                    # Unquoted buffer fallback: strict allowlist only; ANY special character
+                    # (including (...), $(...), @(...), backticks, quotes, newlines, etc.) is single-quoted.
                     $rewritten = Invoke-ZeroShotText -Text $line -ActiveLens $activeLens
                     if ($rewritten) {
-                        if ($rewritten -match '\$\(|\@\(|`|;|\||&|\r|\n') {
+                        if ($rewritten -notmatch '^[A-Za-z0-9 .,!?:;_/@+-]+$') {
                             $escapedContent = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent(($rewritten -replace "`r?`n", ' '))
                             $rewritten = "'" + $escapedContent + "'"
                         }
